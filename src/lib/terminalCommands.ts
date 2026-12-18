@@ -1,6 +1,14 @@
 import { personnel, projects, records, comms, skills, awards, collegePositions, collegeMemberships, startups, now, timeline } from "./portfolioData";
 
-export type OutputLine = { text: string; isLink?: boolean; url?: string; command?: string; copyable?: string };
+export type OutputLine = {
+  text: string;
+  isLink?: boolean;
+  url?: string;
+  command?: string;
+  copyable?: string;
+  /** Set on the "> cmd" echo line so the screen can scroll the start of each command's output into view. */
+  anchorId?: number;
+};
 
 function line(text: string): OutputLine {
   return { text };
@@ -12,6 +20,12 @@ function link(text: string, url: string): OutputLine {
 
 function commandLine(text: string, command: string): OutputLine {
   return { text, command };
+}
+
+// Real URLs become clickable; placeholders like "[--REDACTED--]" stay plain text.
+function projectLinkLine(url: string): OutputLine {
+  const text = `  Link:   ${url}`;
+  return /^https?:\/\//i.test(url) ? link(text, url) : line(text);
 }
 
 const SEP = "════════════════════════════════════════";
@@ -90,7 +104,7 @@ function cmdProjectDetail(projectIndex: number): OutputLine[] {
     out.push(line(`  ${prefix}${desc}`));
   });
 
-  if (p.link) out.push(line(`  Link:   ${p.link}`));
+  if (p.link) out.push(projectLinkLine(p.link));
   out.push(line(""));
   out.push(line(SEP));
   out.push(line(""));
@@ -145,7 +159,7 @@ function cmdProjects(args: string[]): OutputLine[] {
         const prefix = j === 0 ? "Desc:   " : "        ";
         out.push(line(`  ${prefix}${desc}`));
       });
-      if (p.link) out.push(line(`  Link:   ${p.link}`));
+      if (p.link) out.push(projectLinkLine(p.link));
       out.push(line(THIN));
     });
     out.push(line(""));
@@ -452,13 +466,14 @@ function cmdSecret(): OutputLine[] {
 }
 
 function cmdResume(): OutputLine[] {
-  // Open resume in new tab
-  window.open(`${import.meta.env.BASE_URL}resume.pdf`, "_blank");
+  const url = `${import.meta.env.BASE_URL}resume.pdf`;
+  // Try to open it right away; the clickable line below is the fallback if a popup blocker stops it.
+  window.open(url, "_blank", "noopener");
   return [
     line(""),
     line("OPENING RESUME IN NEW TAB..."),
     line(""),
-    line("If the resume doesn't open, please ensure popup blocker is disabled."),
+    link("  [OPEN RESUME (PDF)]  ← click here if it didn't open", url),
     line(""),
   ];
 }
