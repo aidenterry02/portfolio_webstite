@@ -172,7 +172,7 @@
   --foreground: 38 100% 50%;
 }
 
-[data-theme="amber"] .crt-screen {
+.crt-screen[data-theme="amber"] {
   background: #1a1713;
   color: rgb(var(--terminal-green));
 }
@@ -202,7 +202,7 @@
   --foreground: 187 100% 50%;
 }
 
-[data-theme="blue"] .crt-screen {
+.crt-screen[data-theme="blue"] {
   background: #13171a;
   color: rgb(var(--terminal-green));
 }
@@ -232,7 +232,7 @@
   --foreground: 290 100% 50%;
 }
 
-[data-theme="purple"] .crt-screen {
+.crt-screen[data-theme="purple"] {
   background: #1a131a;
   color: rgb(var(--terminal-green));
 }
@@ -262,7 +262,7 @@
   --foreground: 160 100% 50%;
 }
 
-[data-theme="cyan"] .crt-screen {
+.crt-screen[data-theme="cyan"] {
   background: #131a18;
   color: rgb(var(--terminal-green));
 }
