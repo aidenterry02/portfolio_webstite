@@ -1,4 +1,4 @@
-import { FC } from "react";
+import { FC, useEffect, useRef, useState } from "react";
 
 interface NavItem {
   label: string;
@@ -15,6 +15,14 @@ const navItems: NavItem[] = [
   { label: "SKILLS", command: "skills" },
 ];
 
+// Extra entries shown only in the mobile menu
+const mobileExtras: NavItem[] = [
+  { label: "RESUME (PDF)", command: "resume" },
+  { label: "LINKS", command: "comms" },
+  { label: "THEME", command: "theme" },
+  { label: "HELP", command: "help" },
+];
+
 const ctaCommand = "email";
 
 interface TerminalHeaderProps {
@@ -22,8 +30,33 @@ interface TerminalHeaderProps {
 }
 
 const TerminalHeader: FC<TerminalHeaderProps> = ({ onCommand }) => {
+  const [menuOpen, setMenuOpen] = useState(false);
+  const menuRef = useRef<HTMLDivElement>(null);
+
+  // Close the mobile menu on outside tap or Escape
+  useEffect(() => {
+    if (!menuOpen) return;
+    const onPointer = (e: PointerEvent) => {
+      if (menuRef.current && !menuRef.current.contains(e.target as Node)) setMenuOpen(false);
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setMenuOpen(false);
+    };
+    document.addEventListener("pointerdown", onPointer);
+    document.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("pointerdown", onPointer);
+      document.removeEventListener("keydown", onKey);
+    };
+  }, [menuOpen]);
+
+  const choose = (cmd: string) => {
+    setMenuOpen(false);
+    onCommand(cmd);
+  };
+
   return (
-    <header className="flex items-center justify-between px-2 sm:px-4 py-2 border-b border-terminal-green/40 font-mono text-terminal-green text-xs sm:text-sm shrink-0 select-none">
+    <header className="relative flex items-center justify-between px-2 sm:px-4 py-2 border-b border-terminal-green/40 font-mono text-terminal-green text-xs sm:text-sm shrink-0 select-none">
       {/* Logo */}
       <div className="flex items-center gap-1 sm:gap-2 min-w-0">
         <span className="text-[10px] sm:text-sm font-bold tracking-wide truncate" style={{ textShadow: "0 0 8px var(--terminal-glow)" }}>
@@ -59,20 +92,42 @@ const TerminalHeader: FC<TerminalHeaderProps> = ({ onCommand }) => {
         </button>
       </nav>
 
-      {/* Mobile nav toggle hint */}
-      <div className="md:hidden flex items-center gap-1">
+      {/* Mobile: contact button + full section menu */}
+      <div ref={menuRef} className="md:hidden flex items-center gap-1">
         <button
           className="hover:bg-terminal-green/20 px-2 py-1 rounded-sm cursor-pointer touch-manipulation text-[10px] sm:text-xs font-bold"
-          onClick={() => onCommand(ctaCommand)}
+          onClick={() => choose(ctaCommand)}
         >
           [SEND TRANSMISSION]
         </button>
         <button
-          className="hover:bg-terminal-green/20 px-2 py-1 rounded-sm cursor-pointer touch-manipulation text-[10px] sm:text-xs font-bold"
-          onClick={() => onCommand("help")}
+          className={`px-2 py-1 rounded-sm cursor-pointer touch-manipulation text-[10px] sm:text-xs font-bold ${
+            menuOpen ? "bg-terminal-green/25" : "hover:bg-terminal-green/20"
+          }`}
+          onClick={() => setMenuOpen((o) => !o)}
+          aria-expanded={menuOpen}
+          aria-controls="mobile-nav"
+          aria-label="Open sections menu"
         >
-          [HELP]
+          [{menuOpen ? "CLOSE" : "MENU"}]
         </button>
+
+        {menuOpen && (
+          <nav
+            id="mobile-nav"
+            className="absolute right-0 top-full w-full sm:w-72 sm:right-2 border border-terminal-green/60 bg-[#111511] shadow-[0_0_16px_rgb(var(--terminal-glow)/0.25)] p-1 animate-in fade-in slide-in-from-top-1 duration-150"
+          >
+            {[...navItems, ...mobileExtras].map((item) => (
+              <button
+                key={item.command}
+                onClick={() => choose(item.command)}
+                className="flex w-full justify-start text-left px-3 py-2 text-xs sm:text-sm hover:bg-terminal-green/20 active:bg-terminal-green/30 cursor-pointer touch-manipulation"
+              >
+                {">"} {item.label}
+              </button>
+            ))}
+          </nav>
+        )}
       </div>
     </header>
   );

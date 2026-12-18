@@ -27,6 +27,41 @@ type RenderLine = OutputLine & { typedText?: string };
 
 const AVAILABLE_COMMANDS = ["personnel", "projects", "records", "comms", "skills", "awards", "college", "startups", "now", "timeline", "theme", "email", "resume", "help", "clear"];
 
+// Commands that get a shareable URL, e.g. /portfolio_webstite/#projects or #projects/3
+const SHAREABLE_COMMANDS = new Set(["personnel", "projects", "records", "comms", "skills", "awards", "college", "startups", "now", "timeline", "email"]);
+
+const VISITED_KEY = "terry-terminal-visited";
+const AUTO_CONTINUE_MS = 3000;
+
+function commandFromHash(hash: string): string | null {
+  const raw = decodeURIComponent(hash.replace(/^#/, "")).trim();
+  if (!raw) return null;
+  const cmd = raw.replace(/\//g, " ").replace(/\s+/g, " ").toLowerCase();
+  return SHAREABLE_COMMANDS.has(cmd.split(" ")[0]) ? cmd : null;
+}
+
+function hashFromCommand(cmd: string): string | null {
+  const normalized = cmd.trim().replace(/\s+/g, " ").toLowerCase();
+  if (!SHAREABLE_COMMANDS.has(normalized.split(" ")[0])) return null;
+  return "#" + normalized.split(" ").map(encodeURIComponent).join("/");
+}
+
+function hasVisited(): boolean {
+  try {
+    return localStorage.getItem(VISITED_KEY) === "1";
+  } catch {
+    return false;
+  }
+}
+
+function markVisited() {
+  try {
+    localStorage.setItem(VISITED_KEY, "1");
+  } catch {
+    // Storage blocked (private mode etc.): just show the boot again next time.
+  }
+}
+
 const TerminalScreen: FC = () => {
   const [phase, setPhase] = useState<Phase>("boot");
   const [bootIndex, setBootIndex] = useState(0);
@@ -52,6 +87,10 @@ const TerminalScreen: FC = () => {
   const audioContextRef = useRef<AudioContext | null>(null);
   const audioEnabledRef = useRef(false);
   const lastSoundTimeRef = useRef(0);
+  const nextAnchorIdRef = useRef(1);
+  const lastScrolledAnchorRef = useRef(0);
+  const followAnchorRef = useRef(0);
+  const startedRef = useRef(false);
 
   // Boot sequence
   useEffect(() => {
@@ -65,22 +104,52 @@ const TerminalScreen: FC = () => {
     }
   }, [phase, bootIndex]);
 
-  // Auto-scroll
+  // During boot, follow the newest line
   useEffect(() => {
-    bottomRef.current?.scrollIntoView({ behavior: "smooth" });
-  }, [renderLines, bootIndex]);
+    if (phase === "boot") bottomRef.current?.scrollIntoView({ behavior: "smooth" });
+  }, [phase, bootIndex]);
 
-  // Focus input when shell active
+  // In the shell, keep the start of the newest command's output at the top of the screen
+  // while it prints, so long sections are read from the top instead of the bottom.
+  // Stops following as soon as the visitor scrolls on their own.
   useEffect(() => {
-    if (phase === "shell") inputRef.current?.focus();
+    if (phase !== "shell") return;
+    let latest = 0;
+    for (let i = renderLines.length - 1; i >= 0; i--) {
+      const id = renderLines[i].anchorId;
+      if (id) {
+        latest = id;
+        break;
+      }
+    }
+    if (!latest) return;
+    if (latest !== lastScrolledAnchorRef.current) {
+      lastScrolledAnchorRef.current = latest;
+      followAnchorRef.current = latest;
+    }
+    if (followAnchorRef.current !== latest) return;
+    const container = containerRef.current;
+    const el = container?.querySelector<HTMLElement>(`[data-anchor="${latest}"]`);
+    if (!container || !el) return;
+    const target = el.offsetTop - 8;
+    if (Math.abs(container.scrollTop - target) > 1) container.scrollTop = target;
   }, [phase, renderLines]);
 
-  // Focus container when boot prompt is ready so Enter works without click
+  const stopFollowing = useCallback(() => {
+    followAnchorRef.current = 0;
+  }, []);
+
+  // Focus input when shell active (without yanking the scroll position to the bottom)
   useEffect(() => {
-    if (phase === "boot" && showPrompt) {
-      containerRef.current?.focus();
+    if (phase === "shell") inputRef.current?.focus({ preventScroll: true });
+  }, [phase, renderLines]);
+
+  // Focus the screen during boot so a keypress skips it without clicking first
+  useEffect(() => {
+    if (phase === "boot") {
+      containerRef.current?.focus({ preventScroll: true });
     }
-  }, [phase, showPrompt]);
+  }, [phase]);
 
   // Keep block cursor aligned with actual text width
   useLayoutEffect(() => {
@@ -264,29 +333,81 @@ const TerminalScreen: FC = () => {
       setTypingQueue([]);
       setRenderLines([]);
     } else {
-      enqueueLines([{ text: `> ${cmd}` }, ...result]);
+      enqueueLines([{ text: `> ${cmd}`, anchorId: nextAnchorIdRef.current++ }, ...result]);
     }
     setInputValue("");
+
+    // Keep the address bar pointing at the current section so it can be shared
+    const hash = hashFromCommand(cmd);
+    if (hash && window.location.hash !== hash) {
+      window.history.replaceState(null, "", hash);
+    }
   }, [enqueueLines]);
 
-  const enterShell = useCallback(() => {
+  // Leaves the boot screen. With initialCommand (deep link or header click) it runs that
+  // command instead of printing the full help list.
+  const enterShell = useCallback((initialCommand?: string) => {
+    if (startedRef.current) {
+      if (initialCommand) runCommand(initialCommand);
+      return;
+    }
+    startedRef.current = true;
+    markVisited();
     setPhase("shell");
+    setRenderLines([]);
+    setTypingQueue([]);
+    if (initialCommand) {
+      enqueueLines([{ text: "SYSTEM READY. TYPE 'HELP' FOR AVAILABLE COMMANDS." }]);
+      runCommand(initialCommand);
+      return;
+    }
     const help = executeCommand("help");
     if (help !== "clear") {
-      setRenderLines([]);
-      setTypingQueue([]);
       enqueueLines([
         { text: "SYSTEM READY. TYPE 'HELP' FOR AVAILABLE COMMANDS." },
         { text: "" },
         ...help,
       ]);
     }
-  }, [enqueueLines]);
+  }, [enqueueLines, runCommand]);
+
+  // Deep links and return visits skip the boot sequence
+  const initRef = useRef(false);
+  useEffect(() => {
+    if (initRef.current) return; // StrictMode runs effects twice in dev
+    initRef.current = true;
+    const deepLink = commandFromHash(window.location.hash);
+    if (deepLink) {
+      enterShell(deepLink);
+    } else if (hasVisited()) {
+      enterShell();
+    }
+  }, [enterShell]);
+
+  // Editing the #section in the address bar runs that section
+  useEffect(() => {
+    const onHashChange = () => {
+      const cmd = commandFromHash(window.location.hash);
+      if (cmd) enterShell(cmd);
+    };
+    window.addEventListener("hashchange", onHashChange);
+    return () => window.removeEventListener("hashchange", onHashChange);
+  }, [enterShell]);
+
+  // First visit: continue on its own shortly after the boot finishes
+  useEffect(() => {
+    if (phase !== "boot" || !showPrompt) return;
+    const t = setTimeout(() => enterShell(), AUTO_CONTINUE_MS);
+    return () => clearTimeout(t);
+  }, [phase, showPrompt, enterShell]);
 
   const handleHeaderCommand = (cmd: string) => {
-    if (phase === "boot") enterShell();
-    runCommand(cmd);
-    inputRef.current?.focus();
+    if (phase === "boot") {
+      enterShell(cmd);
+    } else {
+      runCommand(cmd);
+    }
+    inputRef.current?.focus({ preventScroll: true });
   };
 
   return (
@@ -303,7 +424,7 @@ const TerminalScreen: FC = () => {
         </div>
       </div>
 
-      <div className="relative z-10">
+      <div className="relative z-20">
         <TerminalHeader onCommand={handleHeaderCommand} />
       </div>
 
@@ -311,9 +432,15 @@ const TerminalScreen: FC = () => {
         ref={containerRef}
         className="terminal-scroll relative z-10 flex-1 overflow-y-auto p-4 pr-6 sm:p-6 sm:pr-8 focus:outline-none text-sm leading-relaxed text-glow"
         tabIndex={0}
+        onWheel={stopFollowing}
+        onTouchMove={stopFollowing}
         onKeyDown={(e) => {
-          if (phase === "boot" && e.key === "Enter" && showPrompt) {
+          if (["PageUp", "PageDown", "Home", "End"].includes(e.key)) stopFollowing();
+          // Any key skips the boot (Tab is left alone so keyboard users can reach the header)
+          if (phase === "boot" && e.key !== "Tab" && !e.metaKey && !e.ctrlKey && !e.altKey) {
+            e.preventDefault();
             enterShell();
+            return;
           }
           // Skip typing on any keypress
           if (phase === "shell" && isTyping && e.key !== "Tab") {
@@ -321,6 +448,11 @@ const TerminalScreen: FC = () => {
           }
         }}
         onClick={() => {
+          // Tap/click skips the boot (phones have no Enter key on this screen)
+          if (phase === "boot") {
+            enterShell();
+            return;
+          }
           // Skip typing on click
           if (isTyping) {
             finalizeTypingLine();
@@ -339,7 +471,7 @@ const TerminalScreen: FC = () => {
             ))}
             {showPrompt && (
               <div className="mt-4 animate-pulse text-xs sm:text-sm">
-                {">"} PRESS ENTER TO CONTINUE
+                {">"} PRESS ENTER OR TAP TO CONTINUE
                 <span className="inline-block w-2 sm:w-2.5 h-3 sm:h-4 bg-foreground ml-1 animate-[blink_1s_step-end_infinite]" />
               </div>
             )}
@@ -362,7 +494,11 @@ const TerminalScreen: FC = () => {
               }
               
               return (
-              <div key={i} className="whitespace-pre-wrap break-all">
+              <div
+                key={i}
+                className="whitespace-pre-wrap break-all scroll-mt-2"
+                data-anchor={line.anchorId}
+              >
                 {line.isLink && line.url ? (
                   <div className="group relative inline-block">
                     <a
@@ -396,9 +532,9 @@ const TerminalScreen: FC = () => {
                         finalizeTypingLine();
                       }
                       runCommand(line.command);
-                      inputRef.current?.focus();
+                      inputRef.current?.focus({ preventScroll: true });
                     }}
-                    className="text-left w-full hover:bg-foreground/15 transition-colors select-none cursor-pointer"
+                    className="text-left justify-start w-full hover:bg-foreground/15 transition-colors select-none cursor-pointer"
                   >
                     {displayText}
                   </button>
